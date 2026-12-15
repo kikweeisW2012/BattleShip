@@ -61,9 +61,11 @@ namespace {
 
 #ifdef _WIN32
 using Socket = SOCKET;
+using SockLen = int;
 constexpr Socket kBadSocket = INVALID_SOCKET;
 #else
 using Socket = int;
+using SockLen = socklen_t;
 constexpr Socket kBadSocket = -1;
 #endif
 
@@ -564,7 +566,7 @@ void DrainDiscovery() {
     int i;
 
     for (i = 0; i < 16; i++) {
-        int from_size = sizeof(from);
+        SockLen from_size = sizeof(from);
         int size = recvfrom(sListenSocket, reinterpret_cast<char *>(packet), sizeof(packet), 0,
                             reinterpret_cast<sockaddr *>(&from), &from_size);
         if (size != kProbeBytes) {
@@ -583,7 +585,7 @@ void DrainDiscovery() {
         }
     }
     for (i = 0; i < 16; i++) {
-        int from_size = sizeof(from);
+        SockLen from_size = sizeof(from);
         int size = recvfrom(sAnnounceSocket, reinterpret_cast<char *>(packet), sizeof(packet), 0,
                             reinterpret_cast<sockaddr *>(&from), &from_size);
         if (size != kProbeBytes) {
@@ -616,7 +618,7 @@ void DrainLanPad() {
     int i;
 
     for (i = 0; i < 8; i++) {
-        int from_size = sizeof(from);
+        SockLen from_size = sizeof(from);
         int size = recvfrom(sRelaySocket, reinterpret_cast<char *>(packet), sizeof(packet), 0,
                             reinterpret_cast<sockaddr *>(&from), &from_size);
         if (size < kRelayBytes) {
