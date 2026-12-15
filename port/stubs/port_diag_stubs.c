@@ -19,6 +19,23 @@ u8 port_diag_get_scene_prev(void)
 	return gSCManagerSceneData.scene_prev;
 }
 
+s32 port_diag_get_scene_is_vs(void)
+{
+	switch (gSCManagerSceneData.scene_curr)
+	{
+	case nSCKindVSMode:
+	case nSCKindVSOptions:
+	case nSCKindVSItemSwitch:
+	case nSCKindPlayersVS:
+	case nSCKindMaps:
+	case nSCKindVSBattle:
+	case nSCKindVSResults:
+		return TRUE;
+	default:
+		return FALSE;
+	}
+}
+
 const char *port_diag_get_scene_name(u8 id)
 {
 	switch (id) {

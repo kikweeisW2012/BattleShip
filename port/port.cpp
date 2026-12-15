@@ -35,6 +35,7 @@
 #include "enhancements/enhancements.h"
 #include "first_run.h"
 #include "gui/PortMenu.h"
+#include "netplay/Netplay.h"
 #ifdef PORT_HIRES_ENABLED
 #include "hires/HiResHook.h"
 #include "hires/HiResPack.h"
@@ -914,6 +915,10 @@ static int PortInitImpl(int argc, char* argv[]) {
 			gui->SetMenu(std::make_shared<ssb64::PortMenu>());
 			port_log("SSB64: Port menu attached\n");
 		}
+
+		// Online VS Mode overlay (Local / Online prompt + matchmaking panel).
+		// Registered after the menu so it is never drawn underneath it.
+		ssb64::netplay::Init();
 
 #if !defined(__ANDROID__) && !defined(BATTLESHIP_UWP)
 		// Linux: WMs only show the app icon if SDL_SetWindowIcon is called

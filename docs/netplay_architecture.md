@@ -188,6 +188,100 @@ Playback verification compares the file checksum against `syNetInputGetPublished
 
 Gameplay-state trace (`sys/netsync.c`): `SSB64_SYNC_TRACE=<file>` writes, once per simulated tick from `scVSBattleFuncUpdate()` right after `ifCommonBattleUpdateInterfaceAll()`, a line of twelve FNV-1a hashes (`full rng battle fighters items weapons stage objman input joints camera vars`; the first eight are gated). `SSB64_SYNC_VERIFY=<file>` compares the running match against a recorded trace tick by tick and logs the first divergent tick per column; the verdict feeds the `SSB64_RIG_EXIT` code. Object identity in the hash is `syNetSyncObjectKey()`: player slot for fighters, per-match `spawn_serial` (stamped by `itManager`/`wpManager` at creation, PORT only) for items and weapons — never an address, and never `gobj->id`, which is only the kind. Design, column contents and results: `docs/state_trace.md`. See `docs/bugs/replay_verify_ring_window_2026-08-29.md`.
 
+## Online VS Mode (Local / Online choice, solo character select)
+
+The VS entry on the mode select screen now asks **Local** or **Online**.
+Local goes to the normal SSB64 VS Mode flow and never opens a socket or a
+pairing channel. Online opens the regular character select screen as a
+single local player (slot 0 only), searches for another Online player in the
+background, exchanges the chosen fighters and one shared seed, picks a
+random stage from that seed, and goes straight to the battle. The two players
+never share a menu or a room: each sees only their own character select and
+then the same lockstep battle (host = seat 0, peer = seat 1 on both
+machines).
+
+```text
+Mode select: VS pressed
+  -> prompt LOCAL / ONLINE
+     -> LOCAL:  port_netplay_set_online_mode(0), scene = nSCKindVSMode
+     -> ONLINE: port_netplay_set_online_mode(1), scene = nSCKindPlayersVS
+
+Online character select (solo)
+  -> controller orders forced: seat 0 = pad 0, seats 1-3 = disabled
+  -> B on a chosen fighter recalls/unselects it; B with nothing chosen leaves
+  -> START confirms the fighter (ready):
+     port_netplay_set_online_fighter(fighter)
+  -> B while ready unreadies, unselects the fighter and resumes the CSS
+  -> waits until port_netplay_online_can_start():
+     paired + shared seed + local ready + remote ready
+  -> port_netplay_online_get_stage() derives the stage from the shared seed
+  -> gSCManagerTransferBattleState filled with host seat 0 / peer seat 1
+  -> scene = nSCKindVSBattle (skips stage select)
+
+Content select indicator
+  -> FINDING PLAYER... / PLAYER FOUND / OPPONENT LOST + SEARCHING AGAIN
+  -> YOU READY / YOU NOT READY and OPPONENT READY / OPPONENT NOT READY
+  -> if the paired peer disappears (channel id cleared, heartbeat or LAN pad
+     silent for 3 seconds), matchmaking drops the pair, clears both ready
+     flags, releases the dead channel slot and searches again
+
+scVSBattleStartBattle()
+  -> port_netplay_prepare_battle()
+     -> syNetPeerStartOnlineSession()   roles + transport ports
+     -> syUtilsSetRandomSeed(shared seed)
+  -> syNetPeerStartVSSession()          BATTLE_READY / BATTLE_START barrier
+```
+
+Matchmaking is symmetric and serverless, and it tries two links in order.
+Same machine first: both instances open `netplay.channel` next to the exe
+and claim one of its two slots (id, heartbeat, seed, pad, fighter). A slot
+counts as a live player once its heartbeat moves at least twice, so a file
+left by a crashed or closed run cannot pair the instance with an idle window;
+the file is rewritten when it is older than 10 seconds and a slot's id is
+cleared when that instance leaves Online mode. Then LAN: each instance has a
+random id made from the clock and the process id and multicasts a probe to
+239.255.64.64:25999 (broadcast and 127.0.0.1 as backups). In both cases the
+lower id hosts and the pair derives the same transport ports. The LAN relay
+(UDP 26010 host / 26011 peer) carries seed and fighter alongside the pad.
+Cross-internet play needs a forwarded UDP port for the transport; there is
+no relay or NAT traversal yet.
+
+During the online character select only this machine's pad is applied, into
+seat 0, so the two players cannot move each other's cursor. Seat 0 is the
+host's player and seat 1 the peer's, on both machines. Each machine's own pad
+is device 0 (`syNetInputGetLocalPad()`) on LAN; two windows on one machine
+read device 0 for the host and device 1 for the client
+(`syNetInputSetLocalPadDevice()`). The port's focus listener blocks game
+input while a window is unfocused, so only the focused window responds to the
+shared controller or keyboard. During the battle `port_netplay_tick()`
+puts this machine's pad into the device slot of its own seat, and `netinput.c`
+maps a seat to that device (`syNetInputSetLocalDevice(seat, seat)`), so the
+local seat reads the pad that holds this machine's controls and the remote
+seat takes the network frames. Playing Online requires both players to
+confirm a fighter. Leaving online character select with no fighter chosen
+calls `port_netplay_set_online_mode(0)`, which stops matchmaking and closes
+the transport. After an Online battle ends, the results screen exits into a
+fresh Online character select: `port_netplay_end_online_battle()` stops the
+battle transport, the return flag re-runs `port_netplay_set_online_mode(1)`
+and resets the CSS players/rules, so the old opponent is not kept in the
+lobby and the new search starts from an empty selection.
+
+The battle itself runs in lockstep. `syNetInputFuncRead()` publishes this
+machine's own seat first, sends the tick, then holds until the peer's frame
+for the same tick has arrived (`syNetPeerWaitForRemoteTick()`), and only then
+publishes the remote seat. Both machines therefore simulate the same buttons
+on the same tick, so fighters, items and the RNG stay equal. The online
+session uses input delay 0 (`netplay::kInputDelayFrames`) because the hold
+already aligns the ticks; a delayed label on top of it would apply one
+player's input on a different tick on each machine. The hold is bounded
+(`SYNETPEER_INPUT_WAIT_TIMEOUT_USECS`, 500 ms per tick) so a dead peer cannot
+freeze the battle, but every timeout costs a predicted frame and starts a
+desync.
+
+The online configuration is one battle long. `syNetPeerStopVSSession()`
+clears it when the battle ends, and the next VS battle re-arms it through
+`port_netplay_prepare_battle()`.
+
 ## Debug P2P Netplay
 
 `src/sys/netpeer.c` adds a UDP-only debug transport for manual P2P testing. It is not a final lobby or NAT traversal layer; it exists to prove that two local game instances can share match setup and exchange per-tick input frames.
